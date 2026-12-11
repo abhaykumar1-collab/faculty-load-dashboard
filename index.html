@@ -33,7 +33,7 @@ pre,.scroll{overflow-x:auto}[hidden]{display:none!important}
 #prog{height:3px;background:var(--line);margin-top:14px}#prog i{display:block;height:100%;width:0;background:var(--ink);transition:width .3s}
 </style>
 <header class="band" style="padding-bottom:0"><div class="wrap">
- <div class="top"><div><h1>Faculty load planner</h1><div class="mute" style="font-size:14px;margin-top:4px">Every faculty in the planner sheet, including new ones as they are added</div><div id="status" class="mute">Connecting to the planner sheet…</div></div>
+ <div class="top"><div><h1>Faculty load planner</h1><div class="mute" id="facsub" style="font-size:14px;margin-top:4px">Faculty from the Active Faculty tab</div><div id="status" class="mute">Connecting to the planner sheet…</div></div>
  <button id="refresh" type="button">Refresh from sheet</button></div>
  <div class="bar">
   <div class="month"><button id="prev" type="button" aria-label="Previous month">‹</button><b id="mlabel" class="num"></b><button id="next" type="button" aria-label="Next month">›</button><button id="today" type="button">Today</button></div>
@@ -107,12 +107,12 @@ details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;f
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="wrap">
- <details id="srcbox"><summary>Tabs read from the sheet</summary><p class="mute" style="font-size:14px">Every tab is read except Rough, Sheet21–66, Subject Distribution, Most Expected Questions and Recorded Content Uploading. A tab is planned from its Subject / Faculty / Start date / End date tables. Where a tab has only a day-by-day chapter list, each listed date counts as one class. Where no time slot is written near a table, a 2-hour class is assumed and marked.</p><div class="scroll"><table id="src" class="stack"></table></div></details>
+ <details id="srcbox"><summary>Tabs read from the sheet</summary><p class="mute" style="font-size:14px">Every tab is read except the Active Faculty list, Rough, Sheet21–66, Subject Distribution, Most Expected Questions and Recorded Content Uploading. A tab is planned from its Subject / Faculty / Start date / End date tables. Where a tab has only a day-by-day chapter list, each listed date counts as one class. Where no time slot is written near a table, a 2-hour class is assumed and marked.</p><div class="scroll"><table id="src" class="stack"></table></div></details>
 </div></section>
 
 <script>
 /* PARSER START */
-const SKIP_RE=[/^rough$/i,/^sheet\s*\d+$/i,/^subject distribution$/i,/^most expected questions$/i,/^recorded content uploading$/i];
+const SKIP_RE=[/^rough$/i,/^sheet\s*\d+$/i,/^subject distribution$/i,/^most expected questions$/i,/^recorded content uploading$/i,/^act\w*\s*facult/i];
 const isSkipTab=t=>SKIP_RE.some(r=>r.test(t.trim()));
 const cl=v=>v==null?'':String(v).replace(/\s+/g,' ').trim();
 const low=v=>cl(v).toLowerCase();
@@ -206,7 +206,7 @@ function parseTab(tab,rows){
 <script>
 {
 const API_KEY='';/* optional: paste a Sheets API key restricted to this site's address */
-const SHEET='1SLNhjE1xB_3astG-nic_qbNDsTdVQWyqVuLFNNyRh0c',SERVER='Google Sheets',CK='flp-cache-v2',AK='flp-alias-v1';
+const SHEET='1SLNhjE1xB_3astG-nic_qbNDsTdVQWyqVuLFNNyRh0c',SERVER='Google Sheets',CK='flp-cache-v3',AK='flp-alias-v1';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hm=m=>{if(m==null)return'';m=Math.round(m);let h=Math.floor(m/60)%24,mi=m%60,ap=h>=12?'PM':'AM';h=h%12||12;return h+(mi?':'+String(mi).padStart(2,'0'):'')+' '+ap};
@@ -230,12 +230,17 @@ function buildAuto(){
     const top=c.filter(b=>!c.some(x=>x!==b&&bigger(b,x)&&inside(b.t,x.t)));
     if(top.length===1)auto[a.k]=top[0].k;else ambig.push({k:a.k,opts:top.map(x=>x.k)})}
 }
-const fx=(key,name,first)=>({key,name,test:f=>toks(f).some(t=>first.some(x=>t===x||lev1(t,x)))});
-const FIXED=[fx('fx-yashwant','Yashwant Sir',['yashwant','yaswant','yashwanth','yaswanth']),fx('fx-simran','Simran Kapoor',['simran']),fx('fx-tanuja','Tanuja Singh',['tanuja']),fx('fx-rajat','Rajat Singh',['rajat']),fx('fx-deependra','Deependra Shukla',['deependra','dependra','deepandra'])];
-const fixedOf={};const isRec=(...v)=>v.some(x=>/\brecorded\b|\(\s*rec\.?\s*\)|\brec\b/i.test(String(x||'')));
+let activeList=[],FIXED=[];
+function buildFixed(){FIXED=activeList.map(n=>{const t=toks(n);return{key:'act-'+facKey(n),name:normFac(n),t,test:f=>{const T=toks(f);return T.length>0&&(inside(t,T)||inside(T,t))}}})}
+function parseActive(vals){const g=(vals||[]).map(r=>(r||[]).map(cl));let fc=-1,sc=-1,hr=-1;
+  for(let r=0;r<g.length&&hr<0;r++)for(let c=0;c<g[r].length;c++){if(/faculty|name/i.test(g[r][c])){fc=c;hr=r;sc=g[r].findIndex(x=>/status|active/i.test(x));break}}
+  if(hr<0){fc=0;hr=-1}
+  const out=[];for(let r=hr+1;r<g.length;r++){const n=(g[r]||[])[fc];if(!n)continue;const s=sc>=0?((g[r]||[])[sc]||''):'';if(/inactive|not active|left|no\b/i.test(s))continue;if(sc>=0&&s&&!/active|yes|y\b/i.test(s))continue;if(!out.includes(n))out.push(n)}
+  return out}
+const fixedOf={};const onList=k=>!FIXED.length||!!fixedOf[k];const isRec=(...v)=>v.some(x=>/\brecorded\b|\(\s*rec\.?\s*\)|\brec\b/i.test(String(x||'')));
 const canon=k=>{if(fixedOf[k])return fixedOf[k];let s=0;while(s++<12){if(alias[k])k=alias[k];else if(auto[k]&&!noAuto[k])k=auto[k];else break}return k};
 const nameOf={};
-function rebuildNames(){for(const k in fixedOf)delete fixedOf[k];for(const r of rows)for(const F of FIXED)if(F.test(r.fac))fixedOf[r.key]=F.key;buildAuto();for(const k in nameOf)delete nameOf[k];for(const r of rows){const c=canon(r.key);if(!nameOf[c]||(r.key===c&&nameOf[c].length<r.fac.length))nameOf[c]=r.fac;if(!nameOf[r.key])nameOf[r.key]=r.fac}for(const F of FIXED)nameOf[F.key]=F.name}
+function rebuildNames(){buildFixed();for(const k in fixedOf)delete fixedOf[k];for(const r of rows){let best=null,bs=0;const T=toks(r.fac);for(const F of FIXED)if(F.test(r.fac)){const sc=F.t.filter(x=>T.some(u=>lev1(x,u))).length;if(sc>bs){bs=sc;best=F}}if(best)fixedOf[r.key]=best.key}buildAuto();for(const k in nameOf)delete nameOf[k];for(const r of rows){const c=canon(r.key);if(!nameOf[c]||(r.key===c&&nameOf[c].length<r.fac.length))nameOf[c]=r.fac;if(!nameOf[r.key])nameOf[r.key]=r.fac}for(const F of FIXED)nameOf[F.key]=F.name;const fs=$('facsub');if(fs)fs.textContent=FIXED.length?'Active Faculty tab: '+FIXED.map(F=>F.name).join(' · '):'No Active Faculty tab found, so every faculty in the sheet is shown'}
 
 function unwrap(p){
   for(let i=0;i<5;i++){
@@ -264,9 +269,9 @@ function mergeRows(list){const m=new Map();
     const o=m.get(k);if(o){if(!o.labels.includes(lab))o.labels.push(lab)}else m.set(k,{...r,labels:[lab]})}
   return[...m.values()]}
 const blab=r=>r.labels.length>1?'<b>Merged class ('+r.labels.length+' batches)</b><br>'+r.labels.map(esc).join('<br>'):esc(r.labels[0]);
-function save(){try{localStorage.setItem(CK,JSON.stringify({at:syncedAt,tabs,rows:rows.map(r=>({...r,sd:dkey(r.sd),ed:dkey(r.ed)})),unsched}))}catch(e){}}
+function save(){try{localStorage.setItem(CK,JSON.stringify({activeList,at:syncedAt,tabs,rows:rows.map(r=>({...r,sd:dkey(r.sd),ed:dkey(r.ed)})),unsched}))}catch(e){}}
 function loadCache(){try{const c=JSON.parse(localStorage.getItem(CK)||'null');if(!c)return false;const pd=s=>{const[a,b,d]=s.split('-').map(Number);return new Date(a,b-1,d)};
-  rows=c.rows.map(r=>({...r,sd:pd(r.sd),ed:pd(r.ed),labels:r.labels||[r.tab+' › '+r.batch]}));unsched=c.unsched||[];tabs=c.tabs||[];syncedAt=c.at;return true}catch(e){return false}}
+  rows=c.rows.map(r=>({...r,sd:pd(r.sd),ed:pd(r.ed),labels:r.labels||[r.tab+' › '+r.batch]}));unsched=c.unsched||[];tabs=c.tabs||[];activeList=c.activeList||[];syncedAt=c.at;return true}catch(e){return false}}
 
 async function sync(){
   if(busy)return;busy=true;$('refresh').disabled=true;
@@ -282,6 +287,8 @@ async function sync(){
     const meta=await retry(getMeta);
     const titles=((meta&&meta.sheets)||[]).map(s=>s.properties&&s.properties.title).filter(Boolean);
     if(!titles.length)throw new Error('No tabs returned');
+    const actTab=titles.find(t=>/^act\w*\s*facult/i.test(t.trim()));
+    if(actTab){try{const av=await retry(()=>getVals("'"+actTab.replace(/'/g,"''")+"'!A1:F500"));activeList=parseActive(av&&av.values)}catch(e){}}else activeList=[];
     const todo=titles.filter(t=>!isSkipTab(t));
     const nt=[],nr=[],nu=[];let done=0;
     const q=todo.slice();
@@ -303,9 +310,9 @@ async function sync(){
 
 function fillFilters(){
   const fs=$('ffac'),bs=$('fbatch'),fv=fs.value,bv=bs.value;
-  const facs=[...new Set(rows.filter(r=>!isRec(r.subject)).map(r=>canon(r.key)))].sort((a,b)=>nameOf[a].localeCompare(nameOf[b]));
+  const facs=[...new Set(rows.filter(r=>!isRec(r.subject)&&onList(r.key)).map(r=>canon(r.key)).concat(FIXED.map(F=>F.key)))].sort((a,b)=>nameOf[a].localeCompare(nameOf[b]));
   fs.innerHTML='<option value="">All faculty</option>'+facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');fs.value=facs.includes(fv)?fv:'';
-  const bt=[...new Set(rows.filter(r=>!isRec(r.subject)).flatMap(r=>r.labels))].sort();
+  const bt=[...new Set(rows.filter(r=>!isRec(r.subject)&&onList(r.key)).flatMap(r=>r.labels))].sort();
   bs.innerHTML='<option value="">All batches</option>'+bt.map(b=>'<option>'+esc(b)+'</option>').join('');bs.value=bt.includes(bv)?bv:'';
   const opts=facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');$('ma').innerHTML=opts;$('mb').innerHTML=opts;
   const al=Object.keys(alias),au=Object.keys(auto).filter(k=>!noAuto[k]&&!alias[k]&&!fixedOf[k]),off=Object.keys(noAuto).filter(k=>auto[k]);
@@ -319,7 +326,7 @@ function fillFilters(){
 
 function sessionsIn(a,b){
   const T0=new Date();T0.setHours(0,0,0,0);const fac=$('ffac').value,bat=$('fbatch').value,sub=$('fsub').value.trim().toLowerCase(),out=[];
-  for(const r of rows){if(r.ed<a||r.sd>b)continue;if(isRec(r.subject)||r.ed<T0)continue;const k=canon(r.key);
+  for(const r of rows){if(r.ed<a||r.sd>b)continue;if(isRec(r.subject)||r.ed<T0||!onList(r.key))continue;const k=canon(r.key);
     if(fac&&k!==fac)continue;if(bat&&!r.labels.includes(bat))continue;if(sub&&!r.subject.toLowerCase().includes(sub))continue;
     const d=new Date(Math.max(r.sd,a));d.setHours(0,0,0,0);
     for(;d<=r.ed&&d<=b;d.setDate(d.getDate()+1)){if(d.getDay()===0)continue;out.push({date:dkey(d),k,r})}}
@@ -342,7 +349,7 @@ function render(){
   const all=sessionsIn(gs,ge),{cl,ids}=findClashes(all);
   const T0=new Date();T0.setHours(0,0,0,0);const t0k=dkey(T0);
   const fac=$('ffac').value;
-  const active=[...new Set(rows.filter(r=>!isRec(r.subject)&&r.ed>=T0&&r.sd<=last&&r.ed>=first).map(r=>canon(r.key)))].sort((a,b)=>(nameOf[a]||a).localeCompare(nameOf[b]||b));
+  const active=FIXED.length?FIXED.map(F=>F.key):[...new Set(rows.filter(r=>!isRec(r.subject)&&r.ed>=T0&&r.sd<=last&&r.ed>=first).map(r=>canon(r.key)))].sort((a,b)=>(nameOf[a]||a).localeCompare(nameOf[b]||b));
   const shown=fac?[fac]:active;
   const dayFac={},facDay={};
   for(const s of all){const o=dayFac[s.date]||(dayFac[s.date]={});o[s.k]=(o[s.k]||0)+s.r.daily;const f=facDay[s.k]||(facDay[s.k]={});f[s.date]=(f[s.date]||0)+s.r.daily}
@@ -386,7 +393,7 @@ function render(){
   $('clh').textContent='Clashes, '+MN[ym.m];
   $('clashes').innerHTML=mcl.length?'<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Date</th><th>Faculty</th><th>Class 1</th><th>Class 2</th></tr></thead><tbody>'+mcl.map(c=>'<tr><td class="num"><span class="pill s-cx">'+c.date.slice(8)+' '+MN[+c.date.slice(5,7)-1].slice(0,3)+'</span></td><td>'+esc(nameOf[c.k])+'</td><td>'+hm(c.a.start)+'–'+hm(c.a.end)+'<br><span class="mute">'+c.a.labels.map(esc).join(' + ')+' · '+esc(c.a.subject)+'</span></td><td>'+hm(c.b.start)+'–'+hm(c.b.end)+'<br><span class="mute">'+c.b.labels.map(esc).join(' + ')+' · '+esc(c.b.subject)+'</span></td></tr>').join('')+'</tbody></table></div>':'<p class="pill s-ok">No clashes this month.</p>';
   // unscheduled
-  const ukey=u=>{const F=FIXED.find(F=>F.test(u.fac));return F?F.key:canon(facKey(u.fac))};const us=unsched.filter(u=>!isRec(u.subject,u.start,u.end)&&(!fac||ukey(u)===fac)&&(!$('fbatch').value||u.tab+' › '+u.batch===$('fbatch').value));
+  const ukey=u=>{const F=FIXED.find(F=>F.test(u.fac));return F?F.key:canon(facKey(u.fac))};const us=unsched.filter(u=>!isRec(u.subject,u.start,u.end)&&(!FIXED.length||FIXED.some(F=>F.test(u.fac)))&&(!fac||ukey(u)===fac)&&(!$('fbatch').value||u.tab+' › '+u.batch===$('fbatch').value));
   $('unsched').innerHTML=us.length?'<table class="stack"><thead><tr><th>Faculty</th><th>Subject</th><th>Batch</th><th>Written as</th></tr></thead><tbody>'+us.map(u=>'<tr><td>'+esc(u.fac)+'</td><td>'+esc(u.subject)+'</td><td>'+esc(u.batch)+'<br><span class="mute">'+esc(u.tab)+'</span></td><td class="mute">'+esc(u.start||'blank')+'</td></tr>').join('')+'</tbody></table>':'<p class="mute">None.</p>';
   // sources
   $('src').innerHTML='<thead><tr><th>Tab</th><th>Status</th><th class="r">Subjects</th><th class="r">Undated</th><th class="r">2 h assumed</th></tr></thead><tbody>'+tabs.map(t=>'<tr><td>'+esc(t.tab)+'</td><td>'+(t.skip?'<span class="mute">left out (as asked)</span>':!t.ok?'<span class="cx">not read: '+esc(t.err)+'</span>':!t.rows&&!t.unsched?'<span class="mute">no planner table found</span>':t.mode==='daywise'?'day-by-day list':'subject plan · '+t.blocks+' table'+(t.blocks>1?'s':''))+'</td><td class="r num">'+(t.rows??'')+'</td><td class="r num">'+(t.unsched||'')+'</td><td class="r num">'+(t.assumed||'')+'</td></tr>').join('')+'</tbody>';

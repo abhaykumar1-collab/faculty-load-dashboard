@@ -1,7 +1,9 @@
 # Faculty load dashboard
 
-A month-calendar dashboard of planned teaching hours for every faculty in the
-planner sheet. New faculty appear automatically when they are added to the sheet.
+A month-calendar dashboard of planned teaching hours for the faculty listed in the
+sheet's **Active Faculty** tab (columns *Faculty* and *Status*; rows marked Active, or
+with no status, are included). Add or remove a name there and the dashboard follows.
+If that tab is missing, every faculty in the sheet is shown.
 
 It reads every batch planner tab of the **Civil - All (AE/JE)** Google Sheet
 (skipping Rough, Sheet21–66, Subject Distribution, Most Expected Questions and
