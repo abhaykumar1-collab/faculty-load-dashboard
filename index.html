@@ -33,7 +33,7 @@ pre,.scroll{overflow-x:auto}[hidden]{display:none!important}
 #prog{height:3px;background:var(--line);margin-top:14px}#prog i{display:block;height:100%;width:0;background:var(--ink);transition:width .3s}
 </style>
 <header class="band" style="padding-bottom:0"><div class="wrap">
- <div class="top"><div><h1>Faculty load planner</h1><div class="mute" style="font-size:14px;margin-top:4px">Yashwant Sir · Simran Kapoor · Tanuja Singh · Rajat Singh · Deependra Shukla</div><div id="status" class="mute">Connecting to the planner sheet…</div></div>
+ <div class="top"><div><h1>Faculty load planner</h1><div class="mute" style="font-size:14px;margin-top:4px">Every faculty in the planner sheet, including new ones as they are added</div><div id="status" class="mute">Connecting to the planner sheet…</div></div>
  <button id="refresh" type="button">Refresh from sheet</button></div>
  <div class="bar">
   <div class="month"><button id="prev" type="button" aria-label="Previous month">‹</button><b id="mlabel" class="num"></b><button id="next" type="button" aria-label="Next month">›</button><button id="today" type="button">Today</button></div>
@@ -303,9 +303,9 @@ async function sync(){
 
 function fillFilters(){
   const fs=$('ffac'),bs=$('fbatch'),fv=fs.value,bv=bs.value;
-  const facs=[...new Set(rows.filter(r=>fixedOf[r.key]).map(r=>canon(r.key)))].sort((a,b)=>nameOf[a].localeCompare(nameOf[b]));
-  fs.innerHTML='<option value="">All 5 faculty</option>'+facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');fs.value=facs.includes(fv)?fv:'';
-  const bt=[...new Set(rows.filter(r=>fixedOf[r.key]).flatMap(r=>r.labels))].sort();
+  const facs=[...new Set(rows.filter(r=>!isRec(r.subject)).map(r=>canon(r.key)))].sort((a,b)=>nameOf[a].localeCompare(nameOf[b]));
+  fs.innerHTML='<option value="">All faculty</option>'+facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');fs.value=facs.includes(fv)?fv:'';
+  const bt=[...new Set(rows.filter(r=>!isRec(r.subject)).flatMap(r=>r.labels))].sort();
   bs.innerHTML='<option value="">All batches</option>'+bt.map(b=>'<option>'+esc(b)+'</option>').join('');bs.value=bt.includes(bv)?bv:'';
   const opts=facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');$('ma').innerHTML=opts;$('mb').innerHTML=opts;
   const al=Object.keys(alias),au=Object.keys(auto).filter(k=>!noAuto[k]&&!alias[k]&&!fixedOf[k]),off=Object.keys(noAuto).filter(k=>auto[k]);
@@ -319,7 +319,7 @@ function fillFilters(){
 
 function sessionsIn(a,b){
   const T0=new Date();T0.setHours(0,0,0,0);const fac=$('ffac').value,bat=$('fbatch').value,sub=$('fsub').value.trim().toLowerCase(),out=[];
-  for(const r of rows){if(r.ed<a||r.sd>b)continue;if(!fixedOf[r.key]||isRec(r.subject)||r.ed<T0)continue;const k=canon(r.key);
+  for(const r of rows){if(r.ed<a||r.sd>b)continue;if(isRec(r.subject)||r.ed<T0)continue;const k=canon(r.key);
     if(fac&&k!==fac)continue;if(bat&&!r.labels.includes(bat))continue;if(sub&&!r.subject.toLowerCase().includes(sub))continue;
     const d=new Date(Math.max(r.sd,a));d.setHours(0,0,0,0);
     for(;d<=r.ed&&d<=b;d.setDate(d.getDate()+1)){if(d.getDay()===0)continue;out.push({date:dkey(d),k,r})}}
@@ -342,7 +342,8 @@ function render(){
   const all=sessionsIn(gs,ge),{cl,ids}=findClashes(all);
   const T0=new Date();T0.setHours(0,0,0,0);const t0k=dkey(T0);
   const fac=$('ffac').value;
-  const shown=FIXED.map(F=>F.key).filter(k=>!fac||k===fac);
+  const active=[...new Set(rows.filter(r=>!isRec(r.subject)&&r.ed>=T0&&r.sd<=last&&r.ed>=first).map(r=>canon(r.key)))].sort((a,b)=>(nameOf[a]||a).localeCompare(nameOf[b]||b));
+  const shown=fac?[fac]:active;
   const dayFac={},facDay={};
   for(const s of all){const o=dayFac[s.date]||(dayFac[s.date]={});o[s.k]=(o[s.k]||0)+s.r.daily;const f=facDay[s.k]||(facDay[s.k]={});f[s.date]=(f[s.date]||0)+s.r.daily}
   const clFD=new Set(cl.map(c=>c.k+'|'+c.date)),clDays=new Set(cl.map(c=>c.date));
@@ -360,13 +361,14 @@ function render(){
   let h='';for(const n of['Mon','Tue','Wed','Thu','Fri','Sat','Sun'])h+='<div class="dow">'+n+'</div>';
   for(const d=new Date(gs);d<=ge;d.setDate(d.getDate()+1)){const k=dkey(d),out=d.getMonth()!==ym.m,sun=d.getDay()===0,past=k<t0k;
     const v=Object.entries(dayFac[k]||{}).filter(([f])=>k_in(f)).reduce((a,[,x])=>a+x,0);
-    const items=sun?[]:shown.map(f=>{const x=(dayFac[k]||{})[f]||0;const c=clFD.has(f+'|'+k)?'cx':(past&&!x?'off':st(x));return{f,x,c}});
+    let items=sun?[]:shown.map(f=>{const x=(dayFac[k]||{})[f]||0;const c=clFD.has(f+'|'+k)?'cx':(past&&!x?'off':st(x));return{f,x,c}});
+    let more=0;if(shown.length>6){items=items.filter(o=>o.x>0).sort((a,b)=>b.x-a.x);if(items.length>6){more=items.length-6;items=items.slice(0,6)}}
     h+='<div class="day'+(out?' out':'')+(sun?' sun':'')+(clDays.has(k)&&!out?' hasclash':'')+(k===selDay?' sel':'')+(k===t0k?' today':'')+'" data-d="'+k+'" tabindex="'+(out?-1:0)+'" role="button" aria-label="'+k+', '+fh(v)+' hours"><div class="d"><b>'+d.getDate()+'</b>'+(v?'<span class="h num">'+fh(v)+' h'+(clDays.has(k)?' <span class="cx">!</span>':'')+'</span>':'')+'</div>'+
-      (out||sun?'':'<ul>'+items.map(o=>'<li class="s-'+o.c+'" title="'+esc(nameOf[o.f])+': '+fh(o.x)+' h'+(o.c==='cx'?' (clash)':'')+'"><span>'+esc((nameOf[o.f]||o.f).split(' ')[0])+'</span><span class="num">'+(o.x?fh(o.x):'–')+'</span></li>').join('')+'</ul><div class="dots">'+items.map(o=>'<i class="s-'+o.c+'" style="background:var(--'+({un:'unI',ok:'okI',ov:'ovI',cx:'clash',off:'line'})[o.c]+')"></i>').join('')+'</div>')+'</div>'}
+      (out||sun?'':'<ul>'+items.map(o=>'<li class="s-'+o.c+'" title="'+esc(nameOf[o.f])+': '+fh(o.x)+' h'+(o.c==='cx'?' (clash)':'')+'"><span>'+esc((nameOf[o.f]||o.f).split(' ')[0])+'</span><span class="num">'+(o.x?fh(o.x):'–')+'</span></li>').join('')+(more?'<li class="s-off">+'+more+' more</li>':'')+'</ul><div class="dots">'+items.map(o=>'<i class="s-'+o.c+'" style="background:var(--'+({un:'unI',ok:'okI',ov:'ovI',cx:'clash',off:'line'})[o.c]+')"></i>').join('')+'</div>')+'</div>'}
   $('cal').innerHTML=h;
   // day panel
   if(selDay){const l=all.filter(s=>s.date===selDay).sort((a,b)=>(a.r.start??9999)-(b.r.start??9999)||nameOf[a.k].localeCompare(nameOf[b.k]));
-    const dd=new Date(selDay+'T00:00'),per=shown.map(f=>{const x=(dayFac[selDay]||{})[f]||0;return'<span class="pill s-'+(clFD.has(f+'|'+selDay)?'cx':st(x))+'">'+esc(nameOf[f])+' · '+fh(x)+' h</span>'}).join(' ');
+    const dd=new Date(selDay+'T00:00'),per=(shown.length>6?shown.filter(f=>(dayFac[selDay]||{})[f]):shown).map(f=>{const x=(dayFac[selDay]||{})[f]||0;return'<span class="pill s-'+(clFD.has(f+'|'+selDay)?'cx':st(x))+'">'+esc(nameOf[f])+' · '+fh(x)+' h</span>'}).join(' ');
     $('daybox').innerHTML='<h2>'+dd.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+' · <span class="num">'+fh(l.reduce((a,s)=>a+s.r.daily,0))+' h</span></h2><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">'+per+'</div>'+(l.length?'<div class="scroll"><table class="stack"><thead><tr><th>Time</th><th>Faculty</th><th>Subject</th><th>Batch (tab › batch)</th><th class="r">Hours</th></tr></thead><tbody>'+
       l.map(s=>'<tr class="'+(ids.has(s)?'cl':'')+'"><td class="num">'+(s.r.start!=null?hm(s.r.start)+' – '+hm(s.r.end):'time not given')+(ids.has(s)?' <span class="pill s-cx">clash</span>':'')+'</td><td>'+esc(nameOf[s.k])+'</td><td>'+esc(s.r.subject)+'</td><td>'+blab(s.r)+'</td><td class="r num">'+fh(s.r.daily)+(s.r.assumed?'*':'')+'</td></tr>').join('')+'</tbody></table></div>'+(l.some(s=>s.r.assumed)?'<p class="mute" style="font-size:13px">* no time slot in the sheet; 2 hours assumed.</p>':''):'<span class="mute">No classes planned for this day.</span>')}
   // load table
@@ -384,7 +386,7 @@ function render(){
   $('clh').textContent='Clashes, '+MN[ym.m];
   $('clashes').innerHTML=mcl.length?'<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Date</th><th>Faculty</th><th>Class 1</th><th>Class 2</th></tr></thead><tbody>'+mcl.map(c=>'<tr><td class="num"><span class="pill s-cx">'+c.date.slice(8)+' '+MN[+c.date.slice(5,7)-1].slice(0,3)+'</span></td><td>'+esc(nameOf[c.k])+'</td><td>'+hm(c.a.start)+'–'+hm(c.a.end)+'<br><span class="mute">'+c.a.labels.map(esc).join(' + ')+' · '+esc(c.a.subject)+'</span></td><td>'+hm(c.b.start)+'–'+hm(c.b.end)+'<br><span class="mute">'+c.b.labels.map(esc).join(' + ')+' · '+esc(c.b.subject)+'</span></td></tr>').join('')+'</tbody></table></div>':'<p class="pill s-ok">No clashes this month.</p>';
   // unscheduled
-  const us=unsched.filter(u=>FIXED.some(F=>F.test(u.fac))&&!isRec(u.subject,u.start,u.end)&&(!fac||FIXED.find(F=>F.test(u.fac)).key===fac)&&(!$('fbatch').value||u.tab+' › '+u.batch===$('fbatch').value));
+  const ukey=u=>{const F=FIXED.find(F=>F.test(u.fac));return F?F.key:canon(facKey(u.fac))};const us=unsched.filter(u=>!isRec(u.subject,u.start,u.end)&&(!fac||ukey(u)===fac)&&(!$('fbatch').value||u.tab+' › '+u.batch===$('fbatch').value));
   $('unsched').innerHTML=us.length?'<table class="stack"><thead><tr><th>Faculty</th><th>Subject</th><th>Batch</th><th>Written as</th></tr></thead><tbody>'+us.map(u=>'<tr><td>'+esc(u.fac)+'</td><td>'+esc(u.subject)+'</td><td>'+esc(u.batch)+'<br><span class="mute">'+esc(u.tab)+'</span></td><td class="mute">'+esc(u.start||'blank')+'</td></tr>').join('')+'</tbody></table>':'<p class="mute">None.</p>';
   // sources
   $('src').innerHTML='<thead><tr><th>Tab</th><th>Status</th><th class="r">Subjects</th><th class="r">Undated</th><th class="r">2 h assumed</th></tr></thead><tbody>'+tabs.map(t=>'<tr><td>'+esc(t.tab)+'</td><td>'+(t.skip?'<span class="mute">left out (as asked)</span>':!t.ok?'<span class="cx">not read: '+esc(t.err)+'</span>':!t.rows&&!t.unsched?'<span class="mute">no planner table found</span>':t.mode==='daywise'?'day-by-day list':'subject plan · '+t.blocks+' table'+(t.blocks>1?'s':''))+'</td><td class="r num">'+(t.rows??'')+'</td><td class="r num">'+(t.unsched||'')+'</td><td class="r num">'+(t.assumed||'')+'</td></tr>').join('')+'</tbody>';

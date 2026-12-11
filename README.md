@@ -1,7 +1,7 @@
 # Faculty load dashboard
 
-A month-calendar dashboard of planned teaching hours for five faculty:
-Yashwant Sir, Simran Kapoor, Tanuja Singh, Rajat Singh and Deependra Shukla.
+A month-calendar dashboard of planned teaching hours for every faculty in the
+planner sheet. New faculty appear automatically when they are added to the sheet.
 
 It reads every batch planner tab of the **Civil - All (AE/JE)** Google Sheet
 (skipping Rough, Sheet21–66, Subject Distribution, Most Expected Questions and
@@ -10,7 +10,7 @@ End Date table, and spreads each subject over its dates (Sundays excluded).
 
 ## What it shows
 
-- **Calendar**: every working day lists the five faculty with their hours,
+- **Calendar**: every working day lists the faculty teaching that day with their hours,
   colour-coded against the daily ideal (default 4 h):
   green = ideal, orange = overutilized, blue = underutilized, red = clash.
 - **Load table**: hours per week, month total against the monthly ideal
@@ -25,7 +25,8 @@ End Date table, and spreads each subject over its dates (Sundays excluded).
 - Batches sharing one class (same faculty, subject, start, end and time) count once.
 - Time slot comes from the row's Time column or the slot written above the table;
   if none is found, 2 hours is assumed and marked with *.
-- Name variants are merged (e.g. Simran Madam / Simran Ma'am → Simran Kapoor).
+- Name variants are merged (e.g. Simran Madam / Simran Ma'am → Simran Kapoor;
+  Deependra Sir → Deependra Shukla). Other names are merged when one fits inside the other.
 
 ## Running it
 
