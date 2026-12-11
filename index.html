@@ -19,7 +19,7 @@ button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(
 button{cursor:pointer;font-weight:600}button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .mute{color:var(--mute)}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 table{border-collapse:collapse;width:100%}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:13px;color:var(--mute);font-weight:600}td.r,th.r{text-align:right}
-pre,.scroll{overflow-x:auto}
+pre,.scroll{overflow-x:auto}[hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
@@ -43,6 +43,10 @@ pre,.scroll{overflow-x:auto}
   <label>Ideal per month (hrs)<input id="fmon" type="number" min="1" max="400" step="1" value="80" style="width:8em"></label>
   <label>Ideal per day (hrs)<input id="flim" type="number" min="1" max="12" step="0.5" value="4" style="width:8em"></label>
  </div>
+ <form id="keybox" hidden style="margin-top:14px;padding:14px;border:1px solid var(--line);background:var(--plane);display:flex;flex-wrap:wrap;gap:8px;align-items:end">
+  <label style="display:flex;flex-direction:column;font-size:13px;color:var(--mute);flex:1 1 320px">Google Sheets API key (saved in this browser only)<input id="keyin" type="password" autocomplete="off" placeholder="AIza…"></label>
+  <button type="submit">Save key and load</button><button type="button" id="keyclear">Forget key</button>
+ </form>
  <div id="prog"><i></i></div>
 </div></header>
 
@@ -201,6 +205,7 @@ function parseTab(tab,rows){
 </script>
 <script>
 {
+const API_KEY='';/* optional: paste a Sheets API key restricted to this site's address */
 const SHEET='1SLNhjE1xB_3astG-nic_qbNDsTdVQWyqVuLFNNyRh0c',SERVER='Google Sheets',CK='flp-cache-v2',AK='flp-alias-v1';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -241,6 +246,10 @@ function unwrap(p){
     break}
   return p}
 let srv=null,mcp=null;
+const KK='flp-apikey';const getKey=()=>{try{return localStorage.getItem(KK)||API_KEY}catch(e){return API_KEY}};
+async function gfetch(url){const r=await fetch(url);if(!r.ok){let m=r.status+'';try{const j=await r.json();m=(j.error&&j.error.message)||m}catch(e){}const er=new Error(m);er.retryable=r.status===429||r.status>=500;throw er}return r.json()}
+const api={meta:k=>gfetch('https://sheets.googleapis.com/v4/spreadsheets/'+SHEET+'?fields=sheets.properties.title&key='+encodeURIComponent(k)),
+  values:(k,range)=>gfetch('https://sheets.googleapis.com/v4/spreadsheets/'+SHEET+'/values/'+encodeURIComponent(range)+'?key='+encodeURIComponent(k))};
 async function call(tool,input){
   if(!srv&&mcp&&mcp.server){try{srv=await mcp.server(SERVER)}catch(e){srv=null}}
   let res;
@@ -263,17 +272,21 @@ async function sync(){
   if(busy)return;busy=true;$('refresh').disabled=true;
   const st=$('status'),bar=$('prog').firstElementChild;
   try{
-    if(!mcp)mcp=typeof claude!=='undefined'?await claude.use('mcp'):null;
-    if(!mcp){st.textContent='This page needs the Google Sheets connector. Open it in Claude while signed in with Google Sheets connected.'+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');return}
+    if(!mcp&&typeof claude!=='undefined'){try{mcp=await claude.use('mcp')}catch(e){mcp=null}}
+    const key=mcp?null:getKey();
+    $('keybox').hidden=!!mcp||!!key;
+    if(!mcp&&!key){st.textContent='Paste a Google Sheets API key below to load the planner sheet.'+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');return}
+    const getMeta=()=>mcp?call('get_spreadsheet',{spreadsheetId:SHEET,fields:['sheets.properties.title']}):api.meta(key);
+    const getVals=range=>mcp?call('get_values',{spreadsheetId:SHEET,range}):api.values(key,range);
     st.textContent='Reading the list of tabs…';
-    const meta=await retry(()=>call('get_spreadsheet',{spreadsheetId:SHEET,fields:['sheets.properties.title']}));
+    const meta=await retry(getMeta);
     const titles=((meta&&meta.sheets)||[]).map(s=>s.properties&&s.properties.title).filter(Boolean);
     if(!titles.length)throw new Error('No tabs returned');
     const todo=titles.filter(t=>!isSkipTab(t));
     const nt=[],nr=[],nu=[];let done=0;
     const q=todo.slice();
     async function worker(){while(q.length){const t=q.shift();
-      try{const v=await retry(()=>call('get_values',{spreadsheetId:SHEET,range:"'"+t.replace(/'/g,"''")+"'!A1:EZ800"}));
+      try{const v=await retry(()=>getVals("'"+t.replace(/'/g,"''")+"'!A1:EZ800"));
         const res=parseTab(t,(v&&v.values)||[]);nr.push(...res.rows);nu.push(...res.unsched);
         nt.push({tab:t.trim(),ok:true,mode:res.mode,blocks:res.blocks,rows:res.rows.length,unsched:res.unsched.length,assumed:res.rows.filter(r=>r.assumed).length})}
       catch(e){nt.push({tab:t.trim(),ok:false,err:String(e&&(e.message||e.code)||e)})}
@@ -284,7 +297,7 @@ async function sync(){
     const bad=nt.filter(t=>!t.ok).length;
     st.textContent='Synced '+new Date(syncedAt).toLocaleString()+' · '+nt.length+' tabs read'+(bad?' · '+bad+' could not be read (see tabs list)':'')+' · '+rows.length+' scheduled classes ('+rows.filter(r=>r.labels.length>1).length+' merged across batches)';
   }catch(e){
-    const code=e&&e.code;st.textContent=(code==='server_not_connected'||code==='not_connected'?'Google Sheets is not connected for you. Connect it in Claude, then press Refresh.':'Could not read the sheet: '+(e&&(e.message||code)||e)+'.')+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');
+    const code=e&&e.code;if(!mcp&&/api key|API_KEY|permission|403|400/i.test(String(e&&e.message)))$('keybox').hidden=false;st.textContent=(code==='server_not_connected'||code==='not_connected'?'Google Sheets is not connected for you. Connect it in Claude, then press Refresh.':'Could not read the sheet: '+(e&&(e.message||code)||e)+'.')+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');
   }finally{busy=false;$('refresh').disabled=false;setTimeout(()=>bar.style.width='0',600);rebuildNames();fillFilters();render()}
 }
 
@@ -381,6 +394,8 @@ $('prev').onclick=()=>{ym.m--;if(ym.m<0){ym.m=11;ym.y--}render()};
 $('next').onclick=()=>{ym.m++;if(ym.m>11){ym.m=0;ym.y++}render()};
 $('today').onclick=()=>{const n=new Date();ym={y:n.getFullYear(),m:n.getMonth()};selDay=dkey(n);render()};
 $('refresh').onclick=sync;
+$('keybox').addEventListener('submit',e=>{e.preventDefault();const v=$('keyin').value.trim();if(!v)return;try{localStorage.setItem(KK,v)}catch(x){}$('keyin').value='';sync()});
+$('keyclear').onclick=()=>{try{localStorage.removeItem(KK)}catch(x){}$('keybox').hidden=false;$('status').textContent='Key forgotten. Paste a key to load the sheet.'};
 for(const id of['ffac','fbatch','flim','fmon'])$(id).addEventListener('change',render);$('flim').addEventListener('input',render);$('fmon').addEventListener('input',render);
 $('fsub').addEventListener('input',render);
 const pick=e=>{const c=e.target.closest('.day');if(!c||c.classList.contains('out'))return;selDay=c.dataset.d;render();$('daybox').scrollIntoView({behavior:'smooth',block:'nearest'})};

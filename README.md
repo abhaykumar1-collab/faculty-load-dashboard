@@ -29,9 +29,27 @@ End Date table, and spreads each subject over its dates (Sundays excluded).
 
 ## Running it
 
-`index.html` is a single self-contained page. It currently reads the sheet
-through Claude's Google Sheets connector (`claude.use("mcp")`), so it loads
-data only when opened as a Claude artifact. Opened directly from GitHub or
-GitHub Pages it shows the layout with no data. To run it standalone, the
-`sync()` function needs another data source, such as the Google Sheets API
-with an API key.
+`index.html` is one self-contained page that reads the sheet in one of two ways:
+
+- **Inside Claude** (as a Claude artifact): through the viewer's Google Sheets connector.
+- **Anywhere else** (GitHub Pages, a local file): through the Google Sheets API with an API key.
+  The page asks for the key and keeps it in that browser only. You can instead put a key
+  in the `API_KEY` constant near the top of the main script, but then it is public in this repo,
+  so restrict it (see below).
+
+The planner sheet must be shared as *Anyone with the link can view*.
+
+### Getting an API key
+
+1. Open https://console.cloud.google.com/, create or pick a project.
+2. *APIs & Services → Library*: enable **Google Sheets API**.
+3. *APIs & Services → Credentials → Create credentials → API key*.
+4. Edit the key: under *API restrictions* allow only **Google Sheets API**; under
+   *Application restrictions* choose *Websites* and add
+   `https://abhaykumar1-collab.github.io/*`.
+
+### Publishing on GitHub Pages
+
+Repo *Settings → Pages*: Source **Deploy from a branch**, branch **main**, folder **/ (root)**.
+The site appears at https://abhaykumar1-collab.github.io/faculty-load-dashboard/
+(free Pages needs a public repo).
