@@ -5,8 +5,8 @@ sheet's **Active Faculty** tab (columns *Faculty* and *Status*; rows marked Acti
 with no status, are included). Add or remove a name there and the dashboard follows.
 If that tab is missing, every faculty in the sheet is shown.
 
-It reads every batch planner tab of the **Civil - All (AE/JE)** Google Sheet
-(skipping Rough, Sheet21–66, Subject Distribution, Most Expected Questions and
+It reads every visible batch planner tab of the **Civil - All (AE/JE)** Google Sheet
+(hidden tabs are left out; it also skips Rough, Sheet21–66, Subject Distribution, Most Expected Questions and
 Recorded Content Uploading), finds each Subject / Faculty Name / Start Date /
 End Date table, and spreads each subject over its dates (Sundays excluded).
 

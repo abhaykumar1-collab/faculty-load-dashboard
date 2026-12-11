@@ -107,7 +107,7 @@ details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;f
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="wrap">
- <details id="srcbox"><summary>Tabs read from the sheet</summary><p class="mute" style="font-size:14px">Every tab is read except the Active Faculty list, Rough, Sheet21–66, Subject Distribution, Most Expected Questions and Recorded Content Uploading. A tab is planned from its Subject / Faculty / Start date / End date tables. Where a tab has only a day-by-day chapter list, each listed date counts as one class. Where no time slot is written near a table, a 2-hour class is assumed and marked.</p><div class="scroll"><table id="src" class="stack"></table></div></details>
+ <details id="srcbox"><summary>Tabs read from the sheet</summary><p class="mute" style="font-size:14px">Hidden tabs are left out. Every visible tab is read except the Active Faculty list, Rough, Sheet21–66, Subject Distribution, Most Expected Questions and Recorded Content Uploading. A tab is planned from its Subject / Faculty / Start date / End date tables. Where a tab has only a day-by-day chapter list, each listed date counts as one class. Where no time slot is written near a table, a 2-hour class is assumed and marked.</p><div class="scroll"><table id="src" class="stack"></table></div></details>
 </div></section>
 
 <script>
@@ -253,7 +253,7 @@ function unwrap(p){
 let srv=null,mcp=null;
 const KK='flp-apikey';const getKey=()=>{try{return localStorage.getItem(KK)||API_KEY}catch(e){return API_KEY}};
 async function gfetch(url){const r=await fetch(url);if(!r.ok){let m=r.status+'';try{const j=await r.json();m=(j.error&&j.error.message)||m}catch(e){}const er=new Error(m);er.retryable=r.status===429||r.status>=500;throw er}return r.json()}
-const api={meta:k=>gfetch('https://sheets.googleapis.com/v4/spreadsheets/'+SHEET+'?fields=sheets.properties.title&key='+encodeURIComponent(k)),
+const api={meta:k=>gfetch('https://sheets.googleapis.com/v4/spreadsheets/'+SHEET+'?fields='+encodeURIComponent('sheets.properties(title,hidden)')+'&key='+encodeURIComponent(k)),
   values:(k,range)=>gfetch('https://sheets.googleapis.com/v4/spreadsheets/'+SHEET+'/values/'+encodeURIComponent(range)+'?key='+encodeURIComponent(k))};
 async function call(tool,input){
   if(!srv&&mcp&&mcp.server){try{srv=await mcp.server(SERVER)}catch(e){srv=null}}
@@ -281,15 +281,15 @@ async function sync(){
     const key=mcp?null:getKey();
     $('keybox').hidden=!!mcp||!!key;
     if(!mcp&&!key){st.textContent='Paste a Google Sheets API key below to load the planner sheet.'+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');return}
-    const getMeta=()=>mcp?call('get_spreadsheet',{spreadsheetId:SHEET,fields:['sheets.properties.title']}):api.meta(key);
+    const getMeta=()=>mcp?call('get_spreadsheet',{spreadsheetId:SHEET,fields:['sheets.properties.title','sheets.properties.hidden']}):api.meta(key);
     const getVals=range=>mcp?call('get_values',{spreadsheetId:SHEET,range}):api.values(key,range);
     st.textContent='Reading the list of tabs…';
     const meta=await retry(getMeta);
-    const titles=((meta&&meta.sheets)||[]).map(s=>s.properties&&s.properties.title).filter(Boolean);
+    const props=((meta&&meta.sheets)||[]).map(s=>s.properties||{}).filter(x=>x.title);const titles=props.map(x=>x.title);const hiddenSet=new Set(props.filter(x=>x.hidden).map(x=>x.title));
     if(!titles.length)throw new Error('No tabs returned');
     const actTab=titles.find(t=>/^act\w*\s*facult/i.test(t.trim()));
     if(actTab){try{const av=await retry(()=>getVals("'"+actTab.replace(/'/g,"''")+"'!A1:F500"));activeList=parseActive(av&&av.values)}catch(e){}}else activeList=[];
-    const todo=titles.filter(t=>!isSkipTab(t));
+    const todo=titles.filter(t=>!isSkipTab(t)&&!hiddenSet.has(t));
     const nt=[],nr=[],nu=[];let done=0;
     const q=todo.slice();
     async function worker(){while(q.length){const t=q.shift();
@@ -300,7 +300,7 @@ async function sync(){
       done++;bar.style.width=(done/todo.length*100)+'%';st.textContent='Reading tab '+done+' of '+todo.length+'…'}}
     await Promise.all([worker(),worker(),worker(),worker()]);
     const order=new Map(titles.map((t,i)=>[t.trim(),i]));nt.sort((a,b)=>order.get(a.tab)-order.get(b.tab));
-    rows=mergeRows(nr);unsched=nu;tabs=nt.concat(titles.filter(isSkipTab).map(t=>({tab:t.trim(),skip:true})));syncedAt=Date.now();save();
+    rows=mergeRows(nr);unsched=nu;tabs=nt.concat(titles.filter(t=>!isSkipTab(t)&&hiddenSet.has(t)).map(t=>({tab:t.trim(),hid:true})),titles.filter(isSkipTab).map(t=>({tab:t.trim(),skip:true})));syncedAt=Date.now();save();
     const bad=nt.filter(t=>!t.ok).length;
     st.textContent='Synced '+new Date(syncedAt).toLocaleString()+' · '+nt.length+' tabs read'+(bad?' · '+bad+' could not be read (see tabs list)':'')+' · '+rows.length+' scheduled classes ('+rows.filter(r=>r.labels.length>1).length+' merged across batches)';
   }catch(e){
@@ -396,7 +396,7 @@ function render(){
   const ukey=u=>{const F=FIXED.find(F=>F.test(u.fac));return F?F.key:canon(facKey(u.fac))};const us=unsched.filter(u=>!isRec(u.subject,u.start,u.end)&&(!FIXED.length||FIXED.some(F=>F.test(u.fac)))&&(!fac||ukey(u)===fac)&&(!$('fbatch').value||u.tab+' › '+u.batch===$('fbatch').value));
   $('unsched').innerHTML=us.length?'<table class="stack"><thead><tr><th>Faculty</th><th>Subject</th><th>Batch</th><th>Written as</th></tr></thead><tbody>'+us.map(u=>'<tr><td>'+esc(u.fac)+'</td><td>'+esc(u.subject)+'</td><td>'+esc(u.batch)+'<br><span class="mute">'+esc(u.tab)+'</span></td><td class="mute">'+esc(u.start||'blank')+'</td></tr>').join('')+'</tbody></table>':'<p class="mute">None.</p>';
   // sources
-  $('src').innerHTML='<thead><tr><th>Tab</th><th>Status</th><th class="r">Subjects</th><th class="r">Undated</th><th class="r">2 h assumed</th></tr></thead><tbody>'+tabs.map(t=>'<tr><td>'+esc(t.tab)+'</td><td>'+(t.skip?'<span class="mute">left out (as asked)</span>':!t.ok?'<span class="cx">not read: '+esc(t.err)+'</span>':!t.rows&&!t.unsched?'<span class="mute">no planner table found</span>':t.mode==='daywise'?'day-by-day list':'subject plan · '+t.blocks+' table'+(t.blocks>1?'s':''))+'</td><td class="r num">'+(t.rows??'')+'</td><td class="r num">'+(t.unsched||'')+'</td><td class="r num">'+(t.assumed||'')+'</td></tr>').join('')+'</tbody>';
+  $('src').innerHTML='<thead><tr><th>Tab</th><th>Status</th><th class="r">Subjects</th><th class="r">Undated</th><th class="r">2 h assumed</th></tr></thead><tbody>'+tabs.map(t=>'<tr><td>'+esc(t.tab)+'</td><td>'+(t.hid?'<span class="mute">hidden in the sheet, left out</span>':t.skip?'<span class="mute">left out (as asked)</span>':!t.ok?'<span class="cx">not read: '+esc(t.err)+'</span>':!t.rows&&!t.unsched?'<span class="mute">no planner table found</span>':t.mode==='daywise'?'day-by-day list':'subject plan · '+t.blocks+' table'+(t.blocks>1?'s':''))+'</td><td class="r num">'+(t.rows??'')+'</td><td class="r num">'+(t.unsched||'')+'</td><td class="r num">'+(t.assumed||'')+'</td></tr>').join('')+'</tbody>';
 }
 
 $('prev').onclick=()=>{ym.m--;if(ym.m<0){ym.m=11;ym.y--}render()};
