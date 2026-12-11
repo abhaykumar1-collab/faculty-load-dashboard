@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Faculty load planner</title>
+<meta name="claude:search" content="A live faculty workload dashboard that reads every batch planner tab of a Google Sheet and spreads each subject's start-to-end dates into daily teaching hours. A month calendar shows planned hours per day with the faculty teaching, a load table totals hours per faculty by week, and clashes flag one faculty booked in two batches at the same time. Works like a timetable heatmap or resource-allocation calendar.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a planning office's wall chart, exact and calm.
+   IDEA: the printed month timetable pinned in an academic office, each day shaded by teaching hours.
+   PICTURE: the month grid itself, large, every day carrying its hours and who teaches.
+   COLOUR and TYPE: white, black, concrete planes, safety yellow only for overloaded days; Hanken Grotesk.
+   LAYOUT: filters strip, figures row, calendar full width, then faculty load table, clashes, sources. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111,#ececea);--mute:light-dark(#6b6b66,#a3a39d);--line:light-dark(#d8d8d4,#3a3a37);--plane:light-dark(#efefec,#242423);--h1:light-dark(#e4e4e0,#2e2e2c);--h2:light-dark(#c9c9c4,#454542);--h3:light-dark(#a3a39d,#62625e);--warn:#ffe600;--un:light-dark(#dbe8fb,#1d3557);--unI:light-dark(#1d4ed8,#9cc2ff);--ok:light-dark(#d6f0dc,#173d24);--okI:light-dark(#166534,#86e0a0);--ov:light-dark(#ffe0c2,#4a2a10);--ovI:light-dark(#b45309,#ffb877);--cxB:light-dark(#fde2e4,#4a1820);--warnInk:#111;--clash:light-dark(#c8102e,#ff6b6b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.05;font-weight:600;margin:0;text-wrap:balance}h2{font-size:22px;font-weight:600;margin:0 0 12px}
+button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 12px}
+button{cursor:pointer;font-weight:600}button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.mute{color:var(--mute)}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+table{border-collapse:collapse;width:100%}th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:13px;color:var(--mute);font-weight:600}td.r,th.r{text-align:right}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+#status{font-size:14px;margin-top:6px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;align-items:center}
+.month{display:flex;align-items:center;gap:6px}.month b{min-width:9.5em;text-align:center;font-size:18px}
+.bar label{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:2px}
+#prog{height:3px;background:var(--line);margin-top:14px}#prog i{display:block;height:100%;width:0;background:var(--ink);transition:width .3s}
+</style>
+<header class="band" style="padding-bottom:0"><div class="wrap">
+ <div class="top"><div><h1>Faculty load planner</h1><div class="mute" style="font-size:14px;margin-top:4px">Yashwant Sir · Simran Kapoor · Tanuja Singh · Rajat Singh · Deependra Shukla</div><div id="status" class="mute">Connecting to the planner sheet…</div></div>
+ <button id="refresh" type="button">Refresh from sheet</button></div>
+ <div class="bar">
+  <div class="month"><button id="prev" type="button" aria-label="Previous month">‹</button><b id="mlabel" class="num"></b><button id="next" type="button" aria-label="Next month">›</button><button id="today" type="button">Today</button></div>
+  <label>Faculty<select id="ffac"><option value="">All faculty</option></select></label>
+  <label>Batch / tab<select id="fbatch" style="max-width:min(360px,90vw)"><option value="">All batches</option></select></label>
+  <label>Subject<input id="fsub" type="search" placeholder="e.g. RCC"></label>
+  <label>Ideal per month (hrs)<input id="fmon" type="number" min="1" max="400" step="1" value="80" style="width:8em"></label>
+  <label>Ideal per day (hrs)<input id="flim" type="number" min="1" max="12" step="0.5" value="4" style="width:8em"></label>
+ </div>
+ <div id="prog"><i></i></div>
+</div></header>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:20px}
+.kpis div{background:var(--bg);padding:14px 16px}.kpis div.s-un,.kpis div.s-ok,.kpis div.s-ov{color:inherit}.kpis div.s-un b{color:var(--unI)}.kpis div.s-ok b{color:var(--okI)}.kpis div.s-ov b{color:var(--ovI)}.kpis div.s-cx{background:var(--clash)}.kpis div.s-cx b{color:#fff}.kpis div.s-cx span{color:#fff}.kpis b{display:block;font-size:clamp(24px,3vw,32px);font-weight:600;line-height:1.1}.kpis span{font-size:13px;color:var(--mute)}
+@media(max-width:760px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="band" style="padding-block:0"><div class="wrap"><div class="kpis" id="kpis"></div></div></section>
+
+<style>
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line);margin-top:16px}
+.dow{font-size:13px;color:var(--mute);padding:6px 8px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--plane)}
+.day{min-height:118px;padding:6px 8px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);cursor:pointer;position:relative;font-size:13px;line-height:1.35}
+.day.out{background:var(--plane);color:var(--mute);cursor:default}.day.sun .d{color:var(--mute)}
+.day .d{display:flex;justify-content:space-between;align-items:baseline;gap:4px}.day .d b{font-size:15px}.day .h{font-weight:700;font-size:15px}
+.day.hasclash{background:var(--cxB);box-shadow:inset 0 0 0 2px var(--clash)}
+.day li{border-radius:3px;padding:0 4px;margin-top:2px}.s-un{background:var(--un);color:var(--unI)}.s-ok{background:var(--ok);color:var(--okI)}.s-ov{background:var(--ov);color:var(--ovI);font-weight:700}.s-cx{background:var(--clash);color:#fff;font-weight:700}.s-off{color:var(--mute)}
+.dots{display:none;gap:3px;margin-top:4px;flex-wrap:wrap}.dots i{width:9px;height:9px;border-radius:50%;display:block}
+.pill{display:inline-block;border-radius:4px;padding:1px 8px;font-size:13px;font-weight:600;white-space:nowrap}
+.day.sel{outline:2px solid var(--ink);outline-offset:-2px}.day.today .d b{text-decoration:underline;text-underline-offset:3px}
+.day ul{list-style:none;margin:4px 0 0;padding:0}.day li{display:flex;justify-content:space-between;gap:4px;white-space:nowrap}.day li span{overflow:hidden;text-overflow:ellipsis}
+.cx{color:var(--clash);font-weight:700}.day.ov .cx{color:#a0001b}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute);margin-top:10px;align-items:center}.legend i{display:inline-block;width:14px;height:14px;border:1px solid var(--line);vertical-align:-2px;margin-right:4px}
+@media(max-width:700px){.day{min-height:64px;padding:4px}.day ul{display:none}.dots{display:flex}.day .h{font-size:13px}.dow{padding:4px;font-size:12px}}
+</style>
+<section class="band"><div class="wrap">
+ <div class="cal" id="cal"></div>
+ <div class="legend"><span><i style="background:var(--ok)"></i>ideal (= daily ideal hrs)</span><span><i style="background:var(--ov)"></i>overutilized (above ideal)</span><span><i style="background:var(--un)"></i>underutilized (below ideal, incl. free days)</span><span><i style="background:var(--clash)"></i>clash: two classes at the same time</span><span>Finished subjects and recorded subjects are left out. Sundays are not counted. Batches sharing one class count once.</span></div>
+</div></section>
+
+<style>.daybox{border:1px solid var(--line);padding:16px;background:var(--plane)}.daybox tr.cl td{color:var(--clash)}</style>
+<section class="band" style="padding-top:0"><div class="wrap"><div class="daybox" id="daybox"><span class="mute">Select a day to see every planned class on it.</span></div></div></section>
+
+<style>
+.load td .b{height:8px;background:var(--ink);margin-top:6px;min-width:2px}
+.load tr{cursor:pointer}.load tr:hover td{background:var(--plane)}.load tr.on td{background:var(--h1)}
+.wk.s-un,.wk.s-ok,.wk.s-ov{border-left:2px solid var(--bg)}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;font-weight:600;min-height:32px}
+.alias{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:10px 0}
+.chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:2px 4px 2px 10px;margin:4px 6px 0 0;font-size:14px}.chip button{min-height:30px;padding:0 8px;border:0}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap">
+ <h2 id="loadh">Faculty load this month</h2>
+ <p class="mute" style="margin:-6px 0 12px;font-size:14px">Planned teaching hours per week (Mon–Sat). Each week is coloured by its average hours per working day against the ideal load; the month status compares each faculty's hours with the ideal hours per month (over = more, under = less). Click a faculty to filter the calendar.</p>
+ <div class="scroll"><table class="load" id="load"></table></div>
+ <details id="mergebox"><summary>Merge faculty names written differently</summary>
+  <p class="mute" style="font-size:14px;margin:6px 0">Names are merged automatically when one fits inside the other (Deependra Sir = Deependra Shukla Sir) or differs by one letter. Press ✕ on any merge that is wrong; add your own below. Your changes are saved in this browser only.</p>
+  <div class="alias"><label class="mute" style="font-size:13px;display:flex;flex-direction:column">Name<select id="ma"></select></label><label class="mute" style="font-size:13px;display:flex;flex-direction:column">is the same person as<select id="mb"></select></label><button id="mgo" type="button">Merge</button></div>
+  <div id="mlist"></div>
+ </details>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap grid2">
+ <div><h2 id="clh">Clashes this month</h2><div id="clashes"></div></div>
+ <div><h2>Not on the calendar</h2><p class="mute" style="font-size:14px;margin:-6px 0 8px">Live subjects with no usable dates yet (“Will be updated soon”, blank). They add no hours. Recorded subjects are left out entirely.</p><div class="scroll" id="unsched" style="max-height:420px;overflow:auto"></div></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+ <details id="srcbox"><summary>Tabs read from the sheet</summary><p class="mute" style="font-size:14px">Every tab is read except Rough, Sheet21–66, Subject Distribution, Most Expected Questions and Recorded Content Uploading. A tab is planned from its Subject / Faculty / Start date / End date tables. Where a tab has only a day-by-day chapter list, each listed date counts as one class. Where no time slot is written near a table, a 2-hour class is assumed and marked.</p><div class="scroll"><table id="src" class="stack"></table></div></details>
+</div></section>
+
+<script>
+/* PARSER START */
+const SKIP_RE=[/^rough$/i,/^sheet\s*\d+$/i,/^subject distribution$/i,/^most expected questions$/i,/^recorded content uploading$/i];
+const isSkipTab=t=>SKIP_RE.some(r=>r.test(t.trim()));
+const cl=v=>v==null?'':String(v).replace(/\s+/g,' ').trim();
+const low=v=>cl(v).toLowerCase();
+const MONTHS={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,sept:8,oct:9,nov:10,dec:11};
+function parseDate(v){
+  let s=low(v).replace(/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun),?\s*/,'').replace(/(\d)(st|nd|rd|th)\b/g,'$1').replace(/,/g,' ').replace(/\s+/g,' ').trim();
+  let m;
+  if(m=s.match(/^([a-z]+)\s+(\d{1,2})\s+(\d{4})$/)){const mo=MONTHS[m[1].slice(0,3)]??MONTHS[m[1]];if(mo!=null)return new Date(+m[3],mo,+m[2])}
+  if(m=s.match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/)){const mo=MONTHS[m[2].slice(0,3)];if(mo!=null)return new Date(+m[3],mo,+m[1])}
+  if(m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/)){let y=+m[3];if(y<100)y+=2000;return new Date(y,+m[2]-1,+m[1])}
+  if(m=s.match(/^(\d{1,2})[\-\s]([a-z]{3,})[\-\s](\d{2,4})$/)){const mo=MONTHS[m[2].slice(0,3)];let y=+m[3];if(y<100)y+=2000;if(mo!=null)return new Date(y,mo,+m[1])}
+  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))return new Date(+m[1],+m[2]-1,+m[3]);
+  return null;
+}
+const TIME_RE=/(\d{1,2})(?:[:.](\d{2}))?\s*([ap])?\.?\s*m?\.?/gi;
+function isTimeLike(v){const s=low(v);return /\d\s*(am|pm|a\.m|p\.m)\b/.test(s)||/\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}/.test(s)}
+function parseSlot(v){
+  const s=low(v).replace(/a\.m\.?/g,'am').replace(/p\.m\.?/g,'pm');if(!isTimeLike(s))return null;
+  const to=(h,mi,ap)=>{h=h%12;if(ap==='pm')h+=12;else if(!ap&&h<=7)h+=12;return h*60+mi};
+  let m=s.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?/);
+  if(m){const h1=+m[1],h2=+m[4];let ap2=m[6]||null,ap1=m[3]||null;
+    if(!ap1&&ap2)ap1=(ap2==='pm'&&h1%12<=h2%12)?'pm':'am';
+    if(!ap2&&ap1)ap2=(ap1==='am'&&h2%12<h1%12)?'pm':ap1;
+    let a=to(h1,+(m[2]||0),ap1),b=to(h2,+(m[5]||0),ap2);if(b<=a)b+=720;
+    if(b-a<=720)return{start:a,end:b}}
+  m=s.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)/);
+  return m?{start:to(+m[1],+(m[2]||0),m[3]),end:null}:null;
+}
+function normFac(v){
+  let s=cl(v).replace(/([a-z])(sir|ma'?am|madam|maam|mam)$/i,'$1 $2').replace(/\s*\.\s*/g,'. ').replace(/\s+/g,' ').trim();
+  s=s.replace(/\b(ma'?am|madam|mam|maam)\b/i,"Ma'am").replace(/\bsir\b/i,'Sir');
+  s=s.split(' ').map(w=>w.length>1&&w===w.toLowerCase()?w[0].toUpperCase()+w.slice(1):w).join(' ');
+  return s;
+}
+const facKey=s=>low(s).replace(/\b(sir|ma'?am|madam|mam|maam)\b/g,'').replace(/[^a-z]/g,'');
+function parseTab(tab,rows){
+  const g=rows.map(r=>(r||[]).map(cl));
+  const at=(r,c)=>(g[r]&&g[r][c])||'';
+  const blocks=[],used=new Set(),out=[],unsched=[];
+  for(let r=0;r<g.length;r++)for(let c=0;c<(g[r]||[]).length;c++){
+    if(!/^subject/.test(low(at(r,c)).replace(/[^a-z]/g,'')))continue;
+    const col={};
+    for(let k=c+1;k<=c+10;k++){const h=low(at(r,k));if(!h)continue;if(/^subject/.test(h.replace(/[^a-z]/g,'')))break;
+      if(h.includes('faculty')&&col.fac==null)col.fac=k;else if(h.includes('start')&&col.start==null)col.start=k;else if(h.includes('end')&&col.end==null)col.end=k;
+      else if(/^(time|timing|timings|slot)$/.test(h)&&col.time==null)col.time=k;else if(/^(hours?|hrs?|total hours?)$/.test(h)&&col.hours==null)col.hours=k;else if(/^days?$/.test(h)&&col.days==null)col.days=k;else if(/^(date|dates|lecture date)$/.test(h)&&col.date==null)col.date=k;}
+    if(col.fac==null)continue;
+    if((col.start==null||col.end==null)){if(col.date!=null){col.start=col.date;col.end=col.date;col.daywise=true}else if(col.start!=null){col.end=col.start;col.daywise=true}}
+    if(col.start==null)continue;
+    let r2=r+1,blank=0;const data=[];
+    for(;r2<g.length;r2++){const sub=at(r2,c);
+      if(!sub){if(!at(r2,col.fac)&&!at(r2,col.start)){if(++blank>=2)break;continue}}
+      if(/^subject/.test(low(sub).replace(/[^a-z]/g,''))||(isTimeLike(sub)&&!at(r2,col.fac)))break;
+      blank=0;if(sub||at(r2,col.fac))data.push(r2);}
+    for(const rr of data)for(let k=c;k<=c+10;k++)used.add(rr+':'+k);
+    blocks.push({r,c,col,data,daywise:!!col.daywise});
+  }
+  const hasSummary=blocks.some(b=>!b.daywise);
+  const mode=hasSummary?'summary':'daywise';
+  for(const b of blocks){
+    if(hasSummary&&b.daywise)continue;
+    let slot=null,title='',hrsHint=null;
+    for(let up=b.r-1;up>=Math.max(0,b.r-40);up--){
+      for(let k=b.c;k<=b.c+3;k++){const v=at(up,k);if(!v||used.has(up+':'+k))continue;
+        if(isTimeLike(v)){if(!slot&&b.r-up<=4)slot=parseSlot(v);continue}
+        if(!title&&v.length>=6&&!/^(subject|faculty|start|end|date)/i.test(v)&&isNaN(+v))title=v;}
+      if(title&&(slot||b.r-up>4))break;}
+    const batch=title?title:tab.trim();
+    for(const r of b.data){
+      const subject=at(r,b.c)||'(no subject)',facRaw=at(r,b.col.fac);
+      if(!facRaw||/^(faculty|-|na|n\/a)$/i.test(facRaw)){continue}
+      const fac=normFac(facRaw);
+      const sd=parseDate(at(r,b.col.start)),ed=parseDate(at(r,b.col.end));
+      let rs=b.col.time!=null?parseSlot(at(r,b.col.time)):null;
+      if(!rs)for(let k=b.c+1;k<=b.c+8;k++){const v=at(r,k);if(k!==b.col.start&&k!==b.col.end&&isTimeLike(v)){rs=parseSlot(v);break}}
+      rs=rs||slot;
+      let daily=rs&&rs.end!=null?(rs.end-rs.start)/60:null,assumed=false;
+      if(daily==null)for(let k=b.c+1;k<=b.c+8;k++){const m=low(at(r,k)).match(/^([\d.]+)\s*(hrs?|hours?)$/);if(m){daily=+m[1];break}}
+      if(daily==null&&b.col.hours!=null&&b.col.days!=null){const H=parseFloat(at(r,b.col.hours)),D=parseFloat(at(r,b.col.days));if(H>0&&D>0)daily=H/D}
+      if(daily==null){daily=2;assumed=true}
+      if(!sd||!ed||ed<sd||(ed-sd)/864e5>400){unsched.push({tab:tab.trim(),batch,subject,fac,start:at(r,b.col.start),end:at(r,b.col.end)});continue}
+      const start=rs?rs.start:null,end=start!=null?start+daily*60:null;
+      const row={tab:tab.trim(),batch,subject,fac,key:facKey(fac),sd,ed,start,end,daily,assumed,days:0};
+      for(let d=new Date(sd);d<=ed;d.setDate(d.getDate()+1)){if(d.getDay()===0)continue;row.days++;}
+      out.push(row);
+    }
+  }
+  return{rows:out,unsched,blocks:blocks.filter(b=>mode==='summary'?!b.daywise:true).length,mode};
+}
+
+</script>
+<script>
+{
+const SHEET='1SLNhjE1xB_3astG-nic_qbNDsTdVQWyqVuLFNNyRh0c',SERVER='Google Sheets',CK='flp-cache-v2',AK='flp-alias-v1';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hm=m=>{if(m==null)return'';m=Math.round(m);let h=Math.floor(m/60)%24,mi=m%60,ap=h>=12?'PM':'AM';h=h%12||12;return h+(mi?':'+String(mi).padStart(2,'0'):'')+' '+ap};
+const fh=n=>(Math.round(n*10)/10).toString();
+const dkey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
+let rows=[],unsched=[],tabs=[],syncedAt=null,busy=false,selDay=null;
+const now=new Date();let ym={y:now.getFullYear(),m:now.getMonth()};
+let alias={};try{alias=JSON.parse(localStorage.getItem(AK)||'{}')||{}}catch(e){}
+let noAuto={};try{noAuto=JSON.parse(localStorage.getItem(AK+'-no')||'{}')||{}}catch(e){}
+let auto={},ambig=[];
+const HON=/^(sir|maam|madam|mam|mr|mrs|ms|dr|er|prof)$/;
+const toks=f=>String(f).toLowerCase().replace(/[^a-z\s]/g,' ').split(/\s+/).filter(w=>w&&!HON.test(w));
+function lev1(a,b){if(a===b)return true;if(Math.abs(a.length-b.length)>1||Math.min(a.length,b.length)<5)return false;let i=0,j=0,e=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}if(++e>1)return false;if(a.length>b.length)i++;else if(b.length>a.length)j++;else{i++;j++}}return e+(a.length-i)+(b.length-j)<=1}
+const inside=(A,B)=>A.length&&A.every(t=>B.some(u=>lev1(t,u)));
+function buildAuto(){
+  auto={};ambig=[];const cnt={},nm={};for(const r of rows){cnt[r.key]=(cnt[r.key]||0)+1;if(!nm[r.key]||r.fac.length>nm[r.key].length)nm[r.key]=r.fac}
+  const L=Object.keys(nm).map(k=>({k,t:toks(nm[k]),n:cnt[k]}));
+  const bigger=(a,b)=>b.t.length>a.t.length||(b.t.length===a.t.length&&(b.n>a.n||(b.n===a.n&&b.k<a.k)));
+  for(const a of L){const c=L.filter(b=>b.k!==a.k&&bigger(a,b)&&inside(a.t,b.t));if(!c.length)continue;
+    const top=c.filter(b=>!c.some(x=>x!==b&&bigger(b,x)&&inside(b.t,x.t)));
+    if(top.length===1)auto[a.k]=top[0].k;else ambig.push({k:a.k,opts:top.map(x=>x.k)})}
+}
+const fx=(key,name,first)=>({key,name,test:f=>toks(f).some(t=>first.some(x=>t===x||lev1(t,x)))});
+const FIXED=[fx('fx-yashwant','Yashwant Sir',['yashwant','yaswant','yashwanth','yaswanth']),fx('fx-simran','Simran Kapoor',['simran']),fx('fx-tanuja','Tanuja Singh',['tanuja']),fx('fx-rajat','Rajat Singh',['rajat']),fx('fx-deependra','Deependra Shukla',['deependra','dependra','deepandra'])];
+const fixedOf={};const isRec=(...v)=>v.some(x=>/\brecorded\b|\(\s*rec\.?\s*\)|\brec\b/i.test(String(x||'')));
+const canon=k=>{if(fixedOf[k])return fixedOf[k];let s=0;while(s++<12){if(alias[k])k=alias[k];else if(auto[k]&&!noAuto[k])k=auto[k];else break}return k};
+const nameOf={};
+function rebuildNames(){for(const k in fixedOf)delete fixedOf[k];for(const r of rows)for(const F of FIXED)if(F.test(r.fac))fixedOf[r.key]=F.key;buildAuto();for(const k in nameOf)delete nameOf[k];for(const r of rows){const c=canon(r.key);if(!nameOf[c]||(r.key===c&&nameOf[c].length<r.fac.length))nameOf[c]=r.fac;if(!nameOf[r.key])nameOf[r.key]=r.fac}for(const F of FIXED)nameOf[F.key]=F.name}
+
+function unwrap(p){
+  for(let i=0;i<5;i++){
+    if(typeof p==='string'){try{p=JSON.parse(p)}catch(e){return p}continue}
+    if(p&&Array.isArray(p.content)&&p.content[0]&&typeof p.content[0].text==='string'){p=p.content[0].text;continue}
+    if(p&&p.structuredContent){p=p.structuredContent;continue}
+    if(p&&p.content&&typeof p.content==='object'&&!Array.isArray(p.content)&&!p.values&&!p.sheets){p=p.content;continue}
+    break}
+  return p}
+let srv=null,mcp=null;
+async function call(tool,input){
+  if(!srv&&mcp&&mcp.server){try{srv=await mcp.server(SERVER)}catch(e){srv=null}}
+  let res;
+  if(srv&&typeof srv[tool]==='function')res=await srv[tool](input);
+  else{const r=await mcp.callTool(SERVER,tool,input);res=r&&('payload' in r)?r.payload:r}
+  return unwrap(res)}
+async function retry(fn,n=3){let e;for(let i=0;i<n;i++){try{return await fn()}catch(x){e=x;if(x&&x.retryable===false)break;await new Promise(r=>setTimeout(r,800*(i+1)))}}throw e}
+
+const subjKey=s=>String(s||'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]/g,'');
+function mergeRows(list){const m=new Map();
+  for(const r of list){const lab=r.tab+' › '+r.batch;const k=[r.key,dkey(r.sd),dkey(r.ed),r.start??'',subjKey(r.subject)].join('|');
+    const o=m.get(k);if(o){if(!o.labels.includes(lab))o.labels.push(lab)}else m.set(k,{...r,labels:[lab]})}
+  return[...m.values()]}
+const blab=r=>r.labels.length>1?'<b>Merged class ('+r.labels.length+' batches)</b><br>'+r.labels.map(esc).join('<br>'):esc(r.labels[0]);
+function save(){try{localStorage.setItem(CK,JSON.stringify({at:syncedAt,tabs,rows:rows.map(r=>({...r,sd:dkey(r.sd),ed:dkey(r.ed)})),unsched}))}catch(e){}}
+function loadCache(){try{const c=JSON.parse(localStorage.getItem(CK)||'null');if(!c)return false;const pd=s=>{const[a,b,d]=s.split('-').map(Number);return new Date(a,b-1,d)};
+  rows=c.rows.map(r=>({...r,sd:pd(r.sd),ed:pd(r.ed),labels:r.labels||[r.tab+' › '+r.batch]}));unsched=c.unsched||[];tabs=c.tabs||[];syncedAt=c.at;return true}catch(e){return false}}
+
+async function sync(){
+  if(busy)return;busy=true;$('refresh').disabled=true;
+  const st=$('status'),bar=$('prog').firstElementChild;
+  try{
+    if(!mcp)mcp=typeof claude!=='undefined'?await claude.use('mcp'):null;
+    if(!mcp){st.textContent='This page needs the Google Sheets connector. Open it in Claude while signed in with Google Sheets connected.'+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');return}
+    st.textContent='Reading the list of tabs…';
+    const meta=await retry(()=>call('get_spreadsheet',{spreadsheetId:SHEET,fields:['sheets.properties.title']}));
+    const titles=((meta&&meta.sheets)||[]).map(s=>s.properties&&s.properties.title).filter(Boolean);
+    if(!titles.length)throw new Error('No tabs returned');
+    const todo=titles.filter(t=>!isSkipTab(t));
+    const nt=[],nr=[],nu=[];let done=0;
+    const q=todo.slice();
+    async function worker(){while(q.length){const t=q.shift();
+      try{const v=await retry(()=>call('get_values',{spreadsheetId:SHEET,range:"'"+t.replace(/'/g,"''")+"'!A1:EZ800"}));
+        const res=parseTab(t,(v&&v.values)||[]);nr.push(...res.rows);nu.push(...res.unsched);
+        nt.push({tab:t.trim(),ok:true,mode:res.mode,blocks:res.blocks,rows:res.rows.length,unsched:res.unsched.length,assumed:res.rows.filter(r=>r.assumed).length})}
+      catch(e){nt.push({tab:t.trim(),ok:false,err:String(e&&(e.message||e.code)||e)})}
+      done++;bar.style.width=(done/todo.length*100)+'%';st.textContent='Reading tab '+done+' of '+todo.length+'…'}}
+    await Promise.all([worker(),worker(),worker(),worker()]);
+    const order=new Map(titles.map((t,i)=>[t.trim(),i]));nt.sort((a,b)=>order.get(a.tab)-order.get(b.tab));
+    rows=mergeRows(nr);unsched=nu;tabs=nt.concat(titles.filter(isSkipTab).map(t=>({tab:t.trim(),skip:true})));syncedAt=Date.now();save();
+    const bad=nt.filter(t=>!t.ok).length;
+    st.textContent='Synced '+new Date(syncedAt).toLocaleString()+' · '+nt.length+' tabs read'+(bad?' · '+bad+' could not be read (see tabs list)':'')+' · '+rows.length+' scheduled classes ('+rows.filter(r=>r.labels.length>1).length+' merged across batches)';
+  }catch(e){
+    const code=e&&e.code;st.textContent=(code==='server_not_connected'||code==='not_connected'?'Google Sheets is not connected for you. Connect it in Claude, then press Refresh.':'Could not read the sheet: '+(e&&(e.message||code)||e)+'.')+(syncedAt?' Showing data saved on '+new Date(syncedAt).toLocaleString()+'.':'');
+  }finally{busy=false;$('refresh').disabled=false;setTimeout(()=>bar.style.width='0',600);rebuildNames();fillFilters();render()}
+}
+
+function fillFilters(){
+  const fs=$('ffac'),bs=$('fbatch'),fv=fs.value,bv=bs.value;
+  const facs=[...new Set(rows.filter(r=>fixedOf[r.key]).map(r=>canon(r.key)))].sort((a,b)=>nameOf[a].localeCompare(nameOf[b]));
+  fs.innerHTML='<option value="">All 5 faculty</option>'+facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');fs.value=facs.includes(fv)?fv:'';
+  const bt=[...new Set(rows.filter(r=>fixedOf[r.key]).flatMap(r=>r.labels))].sort();
+  bs.innerHTML='<option value="">All batches</option>'+bt.map(b=>'<option>'+esc(b)+'</option>').join('');bs.value=bt.includes(bv)?bv:'';
+  const opts=facs.map(k=>'<option value="'+esc(k)+'">'+esc(nameOf[k])+'</option>').join('');$('ma').innerHTML=opts;$('mb').innerHTML=opts;
+  const al=Object.keys(alias),au=Object.keys(auto).filter(k=>!noAuto[k]&&!alias[k]&&!fixedOf[k]),off=Object.keys(noAuto).filter(k=>auto[k]);
+  const chip=(k,attr,lbl)=>'<span class="chip">'+esc(nameOf[k]||k)+' → '+esc(nameOf[canon(k)]||canon(k))+'<button type="button" '+attr+'="'+esc(k)+'" aria-label="'+lbl+'">✕</button></span>';
+  $('mlist').innerHTML='<p style="margin:8px 0 2px;font-weight:600">Merged automatically ('+au.length+')</p>'+(au.length?au.map(k=>chip(k,'data-noauto','Undo automatic merge')).join(''):'<span class="mute" style="font-size:14px">None.</span>')+
+    '<p style="margin:12px 0 2px;font-weight:600">Merged by you ('+al.length+')</p>'+(al.length?al.map(k=>chip(k,'data-un','Undo merge')).join(''):'<span class="mute" style="font-size:14px">None.</span>')+
+    (off.length?'<p style="margin:12px 0 2px;font-weight:600">Automatic merges you undid</p>'+off.map(k=>'<span class="chip">'+esc(nameOf[k]||k)+' ≠ '+esc(nameOf[auto[k]]||auto[k])+'<button type="button" data-reauto="'+esc(k)+'" aria-label="Merge again">↺</button></span>').join(''):'')+
+    (ambig.length?'<p style="margin:12px 0 2px;font-weight:600">Could be more than one person: merge by hand if needed</p>'+ambig.map(a=>'<span class="chip" style="padding-right:10px">'+esc(nameOf[a.k]||a.k)+' ? '+a.opts.map(o=>esc(nameOf[o]||o)).join(' / ')+'</span>').join(''):'');
+  $('mergebox').querySelector('summary').textContent='Faculty names merged: '+(au.length+al.length)+' automatic and by you'+(ambig.length?' · '+ambig.length+' to check':'');
+}
+
+function sessionsIn(a,b){
+  const T0=new Date();T0.setHours(0,0,0,0);const fac=$('ffac').value,bat=$('fbatch').value,sub=$('fsub').value.trim().toLowerCase(),out=[];
+  for(const r of rows){if(r.ed<a||r.sd>b)continue;if(!fixedOf[r.key]||isRec(r.subject)||r.ed<T0)continue;const k=canon(r.key);
+    if(fac&&k!==fac)continue;if(bat&&!r.labels.includes(bat))continue;if(sub&&!r.subject.toLowerCase().includes(sub))continue;
+    const d=new Date(Math.max(r.sd,a));d.setHours(0,0,0,0);
+    for(;d<=r.ed&&d<=b;d.setDate(d.getDate()+1)){if(d.getDay()===0)continue;out.push({date:dkey(d),k,r})}}
+  return out}
+function findClashes(ss){
+  const by={},cl=[],ids=new Set();for(const s of ss){if(s.r.start==null)continue;(by[s.k+'|'+s.date]||(by[s.k+'|'+s.date]=[])).push(s)}
+  for(const key in by){const l=by[key].sort((x,y)=>x.r.start-y.r.start);
+    for(let i=0;i<l.length;i++)for(let j=i+1;j<l.length;j++){const A=l[i].r,B=l[j].r;if(B.start>=A.end)break;
+      if(A.tab===B.tab&&A.batch===B.batch&&A.subject===B.subject)continue;
+      cl.push({date:l[i].date,k:l[i].k,a:A,b:B});ids.add(l[i]);ids.add(l[j])}}
+  return{cl,ids}}
+
+function render(){
+  const ideal=parseFloat($('flim').value)||4,mon=parseFloat($('fmon').value)||80;const mst=h=>h>mon+1e-9?'ov':h<mon-1e-9?'un':'ok';
+  const st=h=>h>ideal+1e-9?'ov':h<ideal-1e-9?'un':'ok';
+  const stName={ov:'Overutilized',ok:'Ideal',un:'Underutilized'};
+  $('mlabel').textContent=MN[ym.m]+' '+ym.y;
+  const first=new Date(ym.y,ym.m,1),last=new Date(ym.y,ym.m+1,0),mk=dkey(first).slice(0,7);
+  const gs=new Date(first);gs.setDate(1-((first.getDay()+6)%7));const ge=new Date(last);ge.setDate(last.getDate()+(7-((last.getDay()+6)%7)-1));
+  const all=sessionsIn(gs,ge),{cl,ids}=findClashes(all);
+  const T0=new Date();T0.setHours(0,0,0,0);const t0k=dkey(T0);
+  const fac=$('ffac').value;
+  const shown=FIXED.map(F=>F.key).filter(k=>!fac||k===fac);
+  const dayFac={},facDay={};
+  for(const s of all){const o=dayFac[s.date]||(dayFac[s.date]={});o[s.k]=(o[s.k]||0)+s.r.daily;const f=facDay[s.k]||(facDay[s.k]={});f[s.date]=(f[s.date]||0)+s.r.daily}
+  const clFD=new Set(cl.map(c=>c.k+'|'+c.date)),clDays=new Set(cl.map(c=>c.date));
+  // working days (Mon–Sat) in month from today on
+  const wd=[];for(const d=new Date(Math.max(first,T0));d<=last;d.setDate(d.getDate()+1))if(d.getDay()!==0)wd.push(dkey(d));
+  const inMonth=all.filter(s=>s.date.slice(0,7)===mk);
+  const tot=inMonth.reduce((a,s)=>a+s.r.daily,0),bset=new Set(inMonth.flatMap(s=>s.r.labels));
+  const facTot={};for(const k of shown)facTot[k]=0;for(const s of inMonth)if(k_in(s.k))facTot[s.k]=(facTot[s.k]||0)+s.r.daily;
+  function k_in(k){return shown.includes(k)}
+  const cnt={ov:0,ok:0,un:0};for(const k of shown)for(const d of wd)cnt[st((facDay[k]||{})[d]||0)]++;
+  const mcl=cl.filter(c=>c.date.slice(0,7)===mk);
+  const util=tot/(mon*shown.length)*100;
+  $('kpis').innerHTML=[[fh(tot),'planned hours in '+MN[ym.m],''],[Math.round(util)+'%','utilization vs '+fh(mon)+' h per faculty',util>100.5?'s-ov':util<99.5?'s-un':'s-ok'],[cnt.ov,'faculty-days overutilized','s-ov'],[cnt.ok,'faculty-days at ideal','s-ok'],[cnt.un,'faculty-days underutilized','s-un'],[mcl.length,'clashes',mcl.length?'s-cx':'']].map(([b,s,c])=>'<div class="'+c+'"><b class="num">'+b+'</b><span>'+s+'</span></div>').join('');
+  // calendar
+  let h='';for(const n of['Mon','Tue','Wed','Thu','Fri','Sat','Sun'])h+='<div class="dow">'+n+'</div>';
+  for(const d=new Date(gs);d<=ge;d.setDate(d.getDate()+1)){const k=dkey(d),out=d.getMonth()!==ym.m,sun=d.getDay()===0,past=k<t0k;
+    const v=Object.entries(dayFac[k]||{}).filter(([f])=>k_in(f)).reduce((a,[,x])=>a+x,0);
+    const items=sun?[]:shown.map(f=>{const x=(dayFac[k]||{})[f]||0;const c=clFD.has(f+'|'+k)?'cx':(past&&!x?'off':st(x));return{f,x,c}});
+    h+='<div class="day'+(out?' out':'')+(sun?' sun':'')+(clDays.has(k)&&!out?' hasclash':'')+(k===selDay?' sel':'')+(k===t0k?' today':'')+'" data-d="'+k+'" tabindex="'+(out?-1:0)+'" role="button" aria-label="'+k+', '+fh(v)+' hours"><div class="d"><b>'+d.getDate()+'</b>'+(v?'<span class="h num">'+fh(v)+' h'+(clDays.has(k)?' <span class="cx">!</span>':'')+'</span>':'')+'</div>'+
+      (out||sun?'':'<ul>'+items.map(o=>'<li class="s-'+o.c+'" title="'+esc(nameOf[o.f])+': '+fh(o.x)+' h'+(o.c==='cx'?' (clash)':'')+'"><span>'+esc((nameOf[o.f]||o.f).split(' ')[0])+'</span><span class="num">'+(o.x?fh(o.x):'–')+'</span></li>').join('')+'</ul><div class="dots">'+items.map(o=>'<i class="s-'+o.c+'" style="background:var(--'+({un:'unI',ok:'okI',ov:'ovI',cx:'clash',off:'line'})[o.c]+')"></i>').join('')+'</div>')+'</div>'}
+  $('cal').innerHTML=h;
+  // day panel
+  if(selDay){const l=all.filter(s=>s.date===selDay).sort((a,b)=>(a.r.start??9999)-(b.r.start??9999)||nameOf[a.k].localeCompare(nameOf[b.k]));
+    const dd=new Date(selDay+'T00:00'),per=shown.map(f=>{const x=(dayFac[selDay]||{})[f]||0;return'<span class="pill s-'+(clFD.has(f+'|'+selDay)?'cx':st(x))+'">'+esc(nameOf[f])+' · '+fh(x)+' h</span>'}).join(' ');
+    $('daybox').innerHTML='<h2>'+dd.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+' · <span class="num">'+fh(l.reduce((a,s)=>a+s.r.daily,0))+' h</span></h2><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">'+per+'</div>'+(l.length?'<div class="scroll"><table class="stack"><thead><tr><th>Time</th><th>Faculty</th><th>Subject</th><th>Batch (tab › batch)</th><th class="r">Hours</th></tr></thead><tbody>'+
+      l.map(s=>'<tr class="'+(ids.has(s)?'cl':'')+'"><td class="num">'+(s.r.start!=null?hm(s.r.start)+' – '+hm(s.r.end):'time not given')+(ids.has(s)?' <span class="pill s-cx">clash</span>':'')+'</td><td>'+esc(nameOf[s.k])+'</td><td>'+esc(s.r.subject)+'</td><td>'+blab(s.r)+'</td><td class="r num">'+fh(s.r.daily)+(s.r.assumed?'*':'')+'</td></tr>').join('')+'</tbody></table></div>'+(l.some(s=>s.r.assumed)?'<p class="mute" style="font-size:13px">* no time slot in the sheet; 2 hours assumed.</p>':''):'<span class="mute">No classes planned for this day.</span>')}
+  // load table
+  const weeks=[];for(const d=new Date(gs);d<=ge;d.setDate(d.getDate()+7)){const a=new Date(d),b=new Date(d);b.setDate(b.getDate()+6);weeks.push([a,b])}
+  const facs=shown.slice().sort((a,b)=>(facTot[b]||0)-(facTot[a]||0));const mx=Math.max(1,...facs.map(k=>facTot[k]||0));
+  $('loadh').textContent='Faculty load, '+MN[ym.m]+' '+ym.y;
+  $('load').innerHTML='<thead><tr><th>Faculty</th>'+weeks.map(([a,b])=>'<th class="r num">'+a.getDate()+' '+MN[a.getMonth()].slice(0,3)+'–'+b.getDate()+'</th>').join('')+'<th class="r">Month hrs</th><th class="r">of '+fh(mon)+' h</th><th>Status</th><th class="r">Over / ideal / under days</th><th class="r">Clashes</th></tr></thead><tbody>'+
+    facs.map(k=>{const fd=facDay[k]||{};const c={ov:0,ok:0,un:0};for(const d of wd)c[st(fd[d]||0)]++;
+      const u=(facTot[k]||0)/mon*100,us=mst(facTot[k]||0);const nc=mcl.filter(x=>x.k===k).length;
+      return'<tr data-f="'+esc(k)+'" class="'+(k===fac?'on':'')+'"><td>'+esc(nameOf[k])+'<div class="b" style="width:'+((facTot[k]||0)/mx*100)+'%"></div></td>'+weeks.map(([a,b])=>{let s=0,n=0;for(const d=new Date(a);d<=b;d.setDate(d.getDate()+1)){const dk=dkey(d);if(d.getDay()===0||d.getMonth()!==ym.m||dk<t0k)continue;n++;s+=fd[dk]||0}
+        const any=Object.keys(fd).some(x=>{const dd=new Date(x+'T00:00');return dd>=a&&dd<=b&&dd.getMonth()===ym.m});
+        return'<td class="r num wk'+(n?' s-'+st(s/n):'')+'" title="'+(n?fh(s/n)+' h per working day':'past days')+'">'+(s||any?fh(s||[...Object.entries(fd)].filter(([x])=>{const dd=new Date(x+'T00:00');return dd>=a&&dd<=b&&dd.getMonth()===ym.m}).reduce((t,[,v])=>t+v,0)):'<span class="mute">–</span>')+'</td>'}).join('')+
+        '<td class="r num"><b>'+fh(facTot[k]||0)+'</b></td><td class="r num">'+(u==null?'–':'<span class="pill s-'+us+'">'+Math.round(u)+'%</span>')+'</td><td>'+(u==null?'<span class="mute">month over</span>':'<span class="pill s-'+us+'">'+stName[us]+'</span>')+'</td><td class="r num"><span style="color:var(--ovI)">'+c.ov+'</span> / <span style="color:var(--okI)">'+c.ok+'</span> / <span style="color:var(--unI)">'+c.un+'</span></td><td class="r num">'+(nc?'<span class="pill s-cx">'+nc+'</span>':'–')+'</td></tr>'}).join('')+'</tbody>';
+  // clashes
+  $('clh').textContent='Clashes, '+MN[ym.m];
+  $('clashes').innerHTML=mcl.length?'<div class="scroll" style="max-height:420px;overflow:auto"><table class="stack"><thead><tr><th>Date</th><th>Faculty</th><th>Class 1</th><th>Class 2</th></tr></thead><tbody>'+mcl.map(c=>'<tr><td class="num"><span class="pill s-cx">'+c.date.slice(8)+' '+MN[+c.date.slice(5,7)-1].slice(0,3)+'</span></td><td>'+esc(nameOf[c.k])+'</td><td>'+hm(c.a.start)+'–'+hm(c.a.end)+'<br><span class="mute">'+c.a.labels.map(esc).join(' + ')+' · '+esc(c.a.subject)+'</span></td><td>'+hm(c.b.start)+'–'+hm(c.b.end)+'<br><span class="mute">'+c.b.labels.map(esc).join(' + ')+' · '+esc(c.b.subject)+'</span></td></tr>').join('')+'</tbody></table></div>':'<p class="pill s-ok">No clashes this month.</p>';
+  // unscheduled
+  const us=unsched.filter(u=>FIXED.some(F=>F.test(u.fac))&&!isRec(u.subject,u.start,u.end)&&(!fac||FIXED.find(F=>F.test(u.fac)).key===fac)&&(!$('fbatch').value||u.tab+' › '+u.batch===$('fbatch').value));
+  $('unsched').innerHTML=us.length?'<table class="stack"><thead><tr><th>Faculty</th><th>Subject</th><th>Batch</th><th>Written as</th></tr></thead><tbody>'+us.map(u=>'<tr><td>'+esc(u.fac)+'</td><td>'+esc(u.subject)+'</td><td>'+esc(u.batch)+'<br><span class="mute">'+esc(u.tab)+'</span></td><td class="mute">'+esc(u.start||'blank')+'</td></tr>').join('')+'</tbody></table>':'<p class="mute">None.</p>';
+  // sources
+  $('src').innerHTML='<thead><tr><th>Tab</th><th>Status</th><th class="r">Subjects</th><th class="r">Undated</th><th class="r">2 h assumed</th></tr></thead><tbody>'+tabs.map(t=>'<tr><td>'+esc(t.tab)+'</td><td>'+(t.skip?'<span class="mute">left out (as asked)</span>':!t.ok?'<span class="cx">not read: '+esc(t.err)+'</span>':!t.rows&&!t.unsched?'<span class="mute">no planner table found</span>':t.mode==='daywise'?'day-by-day list':'subject plan · '+t.blocks+' table'+(t.blocks>1?'s':''))+'</td><td class="r num">'+(t.rows??'')+'</td><td class="r num">'+(t.unsched||'')+'</td><td class="r num">'+(t.assumed||'')+'</td></tr>').join('')+'</tbody>';
+}
+
+$('prev').onclick=()=>{ym.m--;if(ym.m<0){ym.m=11;ym.y--}render()};
+$('next').onclick=()=>{ym.m++;if(ym.m>11){ym.m=0;ym.y++}render()};
+$('today').onclick=()=>{const n=new Date();ym={y:n.getFullYear(),m:n.getMonth()};selDay=dkey(n);render()};
+$('refresh').onclick=sync;
+for(const id of['ffac','fbatch','flim','fmon'])$(id).addEventListener('change',render);$('flim').addEventListener('input',render);$('fmon').addEventListener('input',render);
+$('fsub').addEventListener('input',render);
+const pick=e=>{const c=e.target.closest('.day');if(!c||c.classList.contains('out'))return;selDay=c.dataset.d;render();$('daybox').scrollIntoView({behavior:'smooth',block:'nearest'})};
+$('cal').addEventListener('click',pick);$('cal').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}});
+$('load').addEventListener('click',e=>{const r=e.target.closest('tr[data-f]');if(!r)return;$('ffac').value=$('ffac').value===r.dataset.f?'':r.dataset.f;render();$('cal').scrollIntoView({behavior:'smooth'})});
+$('mgo').onclick=()=>{const a=$('ma').value,b=$('mb').value;if(!a||!b||a===b||canon(b)===a)return;alias[a]=b;try{localStorage.setItem(AK,JSON.stringify(alias))}catch(e){}rebuildNames();fillFilters();render()};
+$('mlist').addEventListener('click',e=>{const d=e.target.dataset||{};
+  if(d.un)delete alias[d.un];else if(d.noauto)noAuto[d.noauto]=1;else if(d.reauto)delete noAuto[d.reauto];else return;
+  try{localStorage.setItem(AK,JSON.stringify(alias));localStorage.setItem(AK+'-no',JSON.stringify(noAuto))}catch(e){}rebuildNames();fillFilters();render()});
+if(loadCache()){rebuildNames();fillFilters();$('status').textContent='Showing data saved '+new Date(syncedAt).toLocaleString()+' · refreshing from the sheet…'}
+render();sync();
+}
+</script>
+</body></html>
